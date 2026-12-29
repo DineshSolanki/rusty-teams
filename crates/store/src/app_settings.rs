@@ -17,6 +17,7 @@ const KEYS: &[&str] = &[
     "chat.channel_post_order",
     "chat.message_actions_on_right_click",
     "chat.message_status_icons",
+    "chat.show_deleted_messages",
     "color_scheme",
     "compose.markdown_mode",
     "confirm_quit_in_call",

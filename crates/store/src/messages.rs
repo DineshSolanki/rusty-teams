@@ -815,7 +815,9 @@ fn upsert_messages_in_tx<'a>(
          ON CONFLICT (conversation_id, message_id) DO UPDATE SET
             reply_to_id = excluded.reply_to_id, sender_id = excluded.sender_id,
             sender_name = excluded.sender_name, created_at = excluded.created_at,
-            edited_at = excluded.edited_at, deleted = excluded.deleted, body_html = excluded.body_html,
+            edited_at = excluded.edited_at, deleted = excluded.deleted,
+            body_html = CASE WHEN excluded.deleted = 1 AND excluded.body_html = ''
+                THEN messages.body_html ELSE excluded.body_html END,
             attachments_json = excluded.attachments_json, reactions_json = excluded.reactions_json,
             mentions_json = excluded.mentions_json,
             sender_application_id = excluded.sender_application_id,
@@ -830,7 +832,7 @@ fn upsert_messages_in_tx<'a>(
             OR messages.created_at IS NOT excluded.created_at
             OR messages.edited_at IS NOT excluded.edited_at
             OR messages.deleted IS NOT excluded.deleted
-            OR messages.body_html IS NOT excluded.body_html
+            OR (NOT (excluded.deleted = 1 AND excluded.body_html = '') AND messages.body_html IS NOT excluded.body_html)
             OR messages.attachments_json IS NOT excluded.attachments_json
             OR messages.reactions_json IS NOT excluded.reactions_json
             OR messages.mentions_json IS NOT excluded.mentions_json
@@ -1147,13 +1149,16 @@ mod tests {
         // commits an old copy, so the resulting deletion must still be reported.
         let initial = store.messages_by_id("c", &["m1".to_owned()]).unwrap();
         assert_eq!(initial["m1"], deleted);
+        let original_body = original.body_html.clone();
         other.upsert_messages(&[original]).unwrap();
         assert_eq!(store.search_messages("before", None, 10).unwrap().len(), 1);
+        let mut preserved = deleted.clone();
+        preserved.body_html = original_body;
         let changes = store
             .upsert_message_changes(std::slice::from_ref(&deleted), false)
             .unwrap();
         assert!(changes.added.is_empty());
-        assert_eq!(changes.updated, [deleted.clone()]);
+        assert_eq!(changes.updated, [preserved]);
         assert!(
             store
                 .search_messages("before", None, 10)

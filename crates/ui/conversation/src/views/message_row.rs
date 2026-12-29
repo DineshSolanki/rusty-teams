@@ -162,6 +162,7 @@ pub struct RowActions {
     pub undo_delete: SharedRowAction,
     pub compact: bool,
     pub status_icons: StatusIcons,
+    pub show_deleted_messages: bool,
     pub appear: Option<Appear>,
     /// A line under the name of the author, above the bubble: "Replied in thread".
     pub under_author: Option<AnyElement>,
@@ -449,7 +450,9 @@ fn bubble(
         })
         .text_size(px(BODY_SIZE))
         .line_height(relative(1.45));
-    if row.deleted {
+    let show_preserved_deleted =
+        row.deleted && row.deleted_text_preserved && extras.show_deleted_messages;
+    if row.deleted && !show_preserved_deleted {
         return element
             .border_1()
             .border_color(theme::border_strong())
@@ -460,11 +463,14 @@ fn bubble(
     let scheduled = matches!(row.delivery, Delivery::Scheduled(_));
     element = element
         .when(!scheduled && jumbo.is_none(), |bubble| {
-            bubble.bg(if own && !failed {
+            bubble.bg(if own && !failed && !show_preserved_deleted {
                 theme::bubble_own()
             } else {
                 theme::bubble_other()
             })
+        })
+        .when(show_preserved_deleted, |bubble| {
+            bubble.border_1().border_color(theme::border_strong())
         })
         .when(failed, |bubble| {
             bubble.border_1().border_color(theme::red())
@@ -488,6 +494,9 @@ fn bubble(
     let saved = extras.saved;
     let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
+    if show_preserved_deleted {
+        content = content.child(deleted_tombstone(index, extras.undo_delete));
+    }
     content = content.children(importance_header(row.importance, extras.compact));
     content = content.children(
         row.banner
@@ -681,6 +690,7 @@ struct BubbleExtras {
     compact: bool,
     highlight: Option<JumpHighlight>,
     status_icons: StatusIcons,
+    show_deleted_messages: bool,
     under_author: Option<AnyElement>,
 }
 
@@ -1227,6 +1237,7 @@ pub fn render_message_row(
         undo_delete,
         compact,
         status_icons,
+        show_deleted_messages,
         appear: entering,
         under_author,
     } = actions;
@@ -1250,6 +1261,7 @@ pub fn render_message_row(
         compact,
         highlight,
         status_icons,
+        show_deleted_messages,
         under_author,
     };
     let right_aligned = is_right_aligned(row.own, compact);
@@ -1431,6 +1443,7 @@ mod density_tests {
             jumbo: None,
             edited: false,
             deleted: false,
+            deleted_text_preserved: false,
             reactions: Vec::new(),
             images: Vec::new(),
             local_images: Vec::new(),

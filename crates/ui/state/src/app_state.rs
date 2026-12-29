@@ -507,6 +507,7 @@ pub struct AppState {
     pub chat_settings: teams_core::ChatSettingsDocument,
     pub markdown_mode: bool,
     pub actions_on_right_click: bool,
+    pub show_deleted_messages: bool,
     pub channel_post_order: crate::chat_settings_actions::ChannelPostOrder,
     marking_channels_read: bool,
     pub status_icons: crate::chat_settings_actions::StatusIcons,
@@ -813,6 +814,8 @@ impl AppState {
         let markdown_mode = crate::chat_settings_actions::stored_markdown_mode(&store);
         let actions_on_right_click =
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
+        let show_deleted_messages =
+            crate::chat_settings_actions::stored_show_deleted_messages(&store);
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
         let status_icons = crate::chat_settings_actions::stored_status_icons(&store);
         let quick_view_displays = crate::quick_view_display::QuickViewDisplays::stored(&store);
@@ -1019,6 +1022,7 @@ impl AppState {
             chat_settings,
             markdown_mode,
             actions_on_right_click,
+            show_deleted_messages,
             channel_post_order,
             marking_channels_read: false,
             status_icons,

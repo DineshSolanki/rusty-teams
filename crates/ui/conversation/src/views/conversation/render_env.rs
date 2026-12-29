@@ -521,6 +521,7 @@ impl RenderEnv {
             undo_delete: self.undo_delete_action(message, is_real, view, cx),
             compact: self.show_own_sender(cx),
             status_icons: self.app.read(cx).status_icons,
+            show_deleted_messages: self.app.read(cx).show_deleted_messages,
             appear: self.appearing.get(&message.key).cloned(),
         }
     }

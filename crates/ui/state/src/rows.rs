@@ -226,6 +226,7 @@ pub struct MessageRow {
     pub jumbo: Option<Vec<JumboEmoji>>,
     pub edited: bool,
     pub deleted: bool,
+    pub deleted_text_preserved: bool,
     pub reactions: Vec<ReactionChip>,
     pub images: Vec<ImageRef>,
     pub local_images: Vec<LocalImage>,
@@ -1005,6 +1006,7 @@ fn event_row(
         jumbo: None,
         edited: false,
         deleted: false,
+        deleted_text_preserved: false,
         reactions: Vec::new(),
         images: Vec::new(),
         local_images: Vec::new(),
@@ -1138,7 +1140,8 @@ fn message_row_with(
     let own = context.my_user_id.is_some() && record.sender_id == context.my_user_id;
     let translation = context.translation.resolve(record, own);
     let forward_header = |forward: &ForwardInfo| forward_header(forward, context);
-    let blocks = if record.deleted {
+    let deleted_text_preserved = record.deleted && !record.body_html.is_empty();
+    let blocks = if record.deleted && !deleted_text_preserved {
         vec![Block::Paragraph(Inline::plain(&app_base::ui_locale::tr(
             "sidebar.message_deleted",
         )))]
@@ -1184,6 +1187,7 @@ fn message_row_with(
             .flatten(),
         edited: record.edited_at.is_some() && !record.deleted,
         deleted: record.deleted,
+        deleted_text_preserved,
         reactions: reaction_chips(&visible_reactions(record, context), context),
         images,
         local_images: Vec::new(),
@@ -2248,7 +2252,13 @@ mod tests {
         assert!(!message_row(&own, &me).mentions_me, "sent by me");
         let mut deleted = mentioning("me");
         deleted.deleted = true;
-        assert!(!message_row(&deleted, &me).mentions_me, "deleted");
+        let row = message_row(&deleted, &me);
+        assert!(!row.mentions_me, "deleted");
+        assert!(row.deleted_text_preserved, "body_html was kept");
+
+        let mut deleted_empty = deleted;
+        deleted_empty.body_html.clear();
+        assert!(!message_row(&deleted_empty, &me).deleted_text_preserved);
 
         let translated = message_row(&mentioning("me"), &translation_context(true));
         assert!(translated.translation.is_some());

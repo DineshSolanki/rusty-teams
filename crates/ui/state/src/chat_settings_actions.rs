@@ -12,6 +12,7 @@ use crate::runtime;
 
 const META_MARKDOWN_MODE: &str = "compose.markdown_mode";
 const META_ACTIONS_ON_RIGHT_CLICK: &str = "chat.message_actions_on_right_click";
+const META_SHOW_DELETED_MESSAGES: &str = "chat.show_deleted_messages";
 const META_CHANNEL_POST_ORDER: &str = "chat.channel_post_order";
 const META_APP_BAR_AUTO_COLLAPSE: &str = "ui.app_bar_auto_collapse";
 const META_STATUS_ICONS: &str = "chat.message_status_icons";
@@ -98,6 +99,15 @@ pub fn stored_markdown_mode(store: &Store) -> bool {
 pub fn stored_actions_on_right_click(store: &Store) -> bool {
     store
         .meta(META_ACTIONS_ON_RIGHT_CLICK)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("true")
+}
+
+pub fn stored_show_deleted_messages(store: &Store) -> bool {
+    store
+        .meta(META_SHOW_DELETED_MESSAGES)
         .ok()
         .flatten()
         .as_deref()
@@ -204,6 +214,16 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_show_deleted_messages(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.show_deleted_messages = enabled;
+        let _ = self.store.set_meta(
+            META_SHOW_DELETED_MESSAGES,
+            if enabled { "true" } else { "false" },
+        );
+        cx.emit(AppEvent::ChatSettings);
+        cx.notify();
+    }
+
     pub fn set_channel_post_order(&mut self, order: ChannelPostOrder, cx: &mut Context<Self>) {
         if self.channel_post_order == order {
             return;
@@ -223,6 +243,7 @@ impl AppState {
         let current = (
             self.markdown_mode,
             self.actions_on_right_click,
+            self.show_deleted_messages,
             self.channel_post_order,
             self.status_icons,
             self.quick_view_displays,
@@ -230,6 +251,7 @@ impl AppState {
         let stored = (
             stored_markdown_mode(&self.store),
             stored_actions_on_right_click(&self.store),
+            stored_show_deleted_messages(&self.store),
             stored_channel_post_order(&self.store),
             stored_status_icons(&self.store),
             QuickViewDisplays::stored(&self.store),
@@ -238,6 +260,7 @@ impl AppState {
             (
                 self.markdown_mode,
                 self.actions_on_right_click,
+                self.show_deleted_messages,
                 self.channel_post_order,
                 self.status_icons,
                 self.quick_view_displays,
@@ -340,6 +363,14 @@ mod tests {
         assert!(!stored_actions_on_right_click(&store));
         store.set_meta(META_ACTIONS_ON_RIGHT_CLICK, "true").unwrap();
         assert!(stored_actions_on_right_click(&store));
+    }
+
+    #[test]
+    fn show_deleted_messages_is_a_local_setting_that_starts_off() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(!stored_show_deleted_messages(&store));
+        store.set_meta(META_SHOW_DELETED_MESSAGES, "true").unwrap();
+        assert!(stored_show_deleted_messages(&store));
     }
 
     #[test]

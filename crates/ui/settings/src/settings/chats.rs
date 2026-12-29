@@ -128,9 +128,11 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let quick_view_displays = state.quick_view_displays;
     let markdown_mode = state.markdown_mode;
     let actions_on_right_click = state.actions_on_right_click;
+    let show_deleted_messages = state.show_deleted_messages;
     let channel_post_order = state.channel_post_order;
     let previews_app = app.clone();
-    let (markdown_app, receipts_app, actions_app) = (app.clone(), app.clone(), app.clone());
+    let (markdown_app, receipts_app, actions_app, deleted_app) =
+        (app.clone(), app.clone(), app.clone(), app.clone());
     let channel_order_choices = labeled_choices(
         app,
         &CHANNEL_POST_ORDER,
@@ -259,6 +261,20 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                         ChatSettingChange::ReadReceipts(!settings.read_receipts),
                         cx,
                     )
+                })
+            }),
+        )
+        .child(
+            toggle_row(
+                "settings-show-deleted-messages",
+                tr("settings.chats.show_deleted_messages"),
+                tr("settings.chats.show_deleted_messages_detail"),
+                theme::text_muted(),
+                show_deleted_messages,
+            )
+            .on_click(move |_, _, cx| {
+                deleted_app.update(cx, |state, cx| {
+                    state.set_show_deleted_messages(!show_deleted_messages, cx)
                 })
             }),
         )

@@ -404,6 +404,7 @@ mod tests {
             date: Some(DateRange::Today),
             has_attachment: true,
             mentions_me: true,
+            include_deleted: false,
         };
         assert!(filters.admits(&matching, today(), utc()));
         assert!(!filters.admits(&plain, today(), utc()));
@@ -428,6 +429,7 @@ mod tests {
             date: Some(DateRange::Today),
             has_attachment: true,
             mentions_me: true,
+            include_deleted: false,
         };
         assert_eq!(
             filters.server_filters(&Selection::Chat("19:chat@thread.v2".into()), today()),

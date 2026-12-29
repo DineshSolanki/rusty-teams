@@ -121,11 +121,12 @@ impl SearchPageView {
             cx.observe_global::<ActiveLocale>(Self::translate_rows),
         ];
         let people_index = PeopleIndex::from_state(app.read(cx));
+        let include_deleted = app.read(cx).show_deleted_messages;
         SearchPageView {
             app,
             page: None,
             filters: Filters {
-                include_deleted: app.read(cx).show_deleted_messages,
+                include_deleted,
                 ..Filters::default()
             },
             candidates: Vec::new(),

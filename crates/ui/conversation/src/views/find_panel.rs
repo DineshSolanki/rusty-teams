@@ -96,12 +96,16 @@ impl FindPanel {
         let input = localized_input(move || panel_title(&searched), window, cx);
         let subscription = cx.subscribe_in(&input, window, Self::on_input);
         let senders = senders_of(app.read(cx), selection.conversation_id());
+        let filters = FindFilters {
+            include_deleted: app.read(cx).show_deleted_messages,
+            ..FindFilters::default()
+        };
         FindPanel {
             app,
             selection,
             input,
             query: String::new(),
-            filters: FindFilters::default(),
+            filters,
             senders,
             local_hits: Vec::new(),
             local_search: None,
@@ -209,10 +213,17 @@ impl FindPanel {
         // A single letter can match most of the stored messages, which takes seconds.
         let (query, filters) = (self.query.clone(), self.filters.clone());
         let search = cx.background_spawn(async move {
-            local_hits(&store, &conversation_id, &query, sent, my_id.as_deref())
-                .into_iter()
-                .filter(|hit| filters.admits(hit, today, offset))
-                .collect::<Vec<FindHit>>()
+            local_hits(
+                &store,
+                &conversation_id,
+                &query,
+                sent,
+                my_id.as_deref(),
+                filters.include_deleted,
+            )
+            .into_iter()
+            .filter(|hit| filters.admits(hit, today, offset))
+            .collect::<Vec<FindHit>>()
         });
         self.local_search = Some(cx.spawn(async move |this, cx| {
             let hits = search.await;
@@ -374,6 +385,13 @@ impl FindPanel {
                 mentions_label(),
                 self.filters.mentions_me,
                 |filters| filters.mentions_me = !filters.mentions_me,
+                cx,
+            ))
+            .child(self.toggle_chip(
+                "find-include-deleted",
+                tr("settings.chats.include_deleted"),
+                self.filters.include_deleted,
+                |filters| filters.include_deleted = !filters.include_deleted,
                 cx,
             ))
     }
@@ -557,6 +575,15 @@ impl FindPanel {
                             .text_color(theme::text())
                             .child(hit.sender_name.clone()),
                     )
+                    .when(hit.deleted, |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .italic()
+                                .text_color(theme::text_muted())
+                                .child(tr("settings.chats.deleted_badge")),
+                        )
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -647,6 +674,7 @@ fn local_hits(
     query: &str,
     sent: Option<Range<DateTime<Utc>>>,
     my_id: Option<&str>,
+    include_deleted: bool,
 ) -> Vec<FindHit> {
     if query.is_empty() {
         let before = sent.map(|sent| sent.end);
@@ -654,13 +682,31 @@ fn local_hits(
             .messages(conversation_id, before, FILTER_SCAN_LIMIT)
             .unwrap_or_default()
             .iter()
-            .filter(|record| !record.deleted)
+            .filter(|record| !record.deleted || (include_deleted && !record.body_html.is_empty()))
             .map(|record| from_record(record, my_id))
             .collect();
     }
-    let found = store
-        .search_messages_sent(query, Some(conversation_id), sent, LOCAL_LIMIT)
+    let mut found = store
+        .search_messages_sent(query, Some(conversation_id), sent.clone(), LOCAL_LIMIT)
         .unwrap_or_default();
+    if include_deleted {
+        let deleted = store
+            .search_deleted_messages(
+                query,
+                Some(conversation_id),
+                store::MessageScope {
+                    user_id: None,
+                    sent,
+                },
+                LOCAL_LIMIT,
+            )
+            .unwrap_or_default();
+        if !deleted.is_empty() {
+            found.extend(deleted);
+            found.sort_by_key(|hit| std::cmp::Reverse(hit.created_at));
+            found.truncate(LOCAL_LIMIT);
+        }
+    }
     let message_ids: Vec<String> = found.iter().map(|hit| hit.message_id.clone()).collect();
     let records = store
         .messages_by_id(conversation_id, &message_ids)

@@ -66,6 +66,7 @@ pub struct FindHit {
     pub highlights: Vec<Range<usize>>,
     pub mentions_me: bool,
     pub has_attachment: bool,
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -74,6 +75,7 @@ pub struct FindFilters {
     pub date: Option<DateRange>,
     pub has_attachment: bool,
     pub mentions_me: bool,
+    pub include_deleted: bool,
 }
 
 impl FindFilters {
@@ -166,6 +168,7 @@ pub fn from_local(hit: &SearchHit, record: Option<&MessageRecord>, my_id: Option
         highlights,
         mentions_me: record.is_some_and(|record| mentions_user(record, my_id)),
         has_attachment: record.is_some_and(has_attachment),
+        deleted: record.is_some_and(|record| record.deleted),
     }
 }
 
@@ -180,6 +183,7 @@ pub fn from_record(record: &MessageRecord, my_id: Option<&str>) -> FindHit {
         highlights: Vec::new(),
         mentions_me: mentions_user(record, my_id),
         has_attachment: has_attachment(record),
+        deleted: record.deleted,
     }
 }
 
@@ -196,6 +200,7 @@ pub fn from_server(message: &SearchMessage) -> Option<FindHit> {
         highlights: highlighted.hits,
         mentions_me: message.is_mentioned,
         has_attachment: message.has_attachments,
+        deleted: false,
     })
 }
 
@@ -299,6 +304,7 @@ mod tests {
             highlights: Vec::new(),
             mentions_me: false,
             has_attachment: false,
+            deleted: false,
         }
     }
 

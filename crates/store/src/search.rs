@@ -340,6 +340,88 @@ impl Store {
         Ok(hits)
     }
 
+    /// Searches preserved deleted messages (`deleted = 1 AND body_html != ''`), newest first.
+    /// Does not touch the FTS5 index, so existing search callers exclude deleted messages unless
+    /// they opt in here. Snippets wrap matched terms in `HIGHLIGHT_START` and `HIGHLIGHT_END`.
+    pub fn search_deleted_messages(
+        &self,
+        query: &str,
+        conversation_id: Option<&str>,
+        scope: MessageScope<'_>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut sender_terms = Vec::new();
+        let mut body_terms = Vec::new();
+        for token in query.split_whitespace() {
+            if let Some(rest) = token.strip_prefix(SENDER_FILTER) {
+                let term = rest.trim().to_lowercase();
+                if !term.is_empty() {
+                    sender_terms.push(term);
+                }
+            } else {
+                let term = token.trim().to_lowercase();
+                if !term.is_empty() {
+                    body_terms.push(term);
+                }
+            }
+        }
+        let connection = self.read()?;
+        let (from, before) = millis(scope.sent);
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT k.conversation_id, k.message_id, k.sender_name, k.created_at, k.body_html, k.sender_id
+             FROM messages k
+             WHERE k.deleted = 1 AND k.body_html != ''
+               AND (?1 IS NULL OR k.conversation_id = ?1)
+               AND (?2 IS NULL OR k.sender_id = ?2)
+               AND (?3 IS NULL OR k.created_at >= ?3 AND k.created_at < ?4)
+               AND (?1 IS NOT NULL OR {LISTED_CONVERSATION})
+             ORDER BY k.created_at DESC"
+        ))?;
+        let rows = statement.query_map(
+            params![conversation_id, scope.user_id, from, before],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ))
+            },
+        )?;
+        let mut hits = Vec::new();
+        for row in rows {
+            let (conversation_id, message_id, sender_name, created_at_ms, body_html, sender_id) =
+                row?;
+            let sender_lower = sender_name.as_deref().unwrap_or_default().to_lowercase();
+            if !sender_terms.iter().all(|term| sender_lower.contains(term)) {
+                continue;
+            }
+            let plain = plain_text(&body_html);
+            let plain_lower = plain.to_lowercase();
+            if !body_terms.iter().all(|term| plain_lower.contains(term)) {
+                continue;
+            }
+            let snippet = deleted_snippet(&plain, &body_terms);
+            hits.push(SearchHit {
+                conversation_id,
+                message_id,
+                sender_id,
+                sender_name: resolved_name(sender_name),
+                created_at: from_millis(created_at_ms),
+                snippet,
+            });
+            if hits.len() >= limit {
+                break;
+            }
+        }
+        Ok(hits)
+    }
+
     /// Like `search_messages`, restricted to `conversation_ids` before the limit applies.
     pub fn search_messages_in(
         &self,
@@ -448,4 +530,114 @@ mod tests {
             "{plan:?}"
         );
     }
+
+    #[test]
+    fn search_deleted_messages_finds_preserved_deleted_bodies_and_highlights_match() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO chats (id, kind, title) VALUES ('c1', 'group', 'Team')",
+                [],
+            )
+            .unwrap();
+        let live = MessageRecord {
+            conversation_id: "c1".to_owned(),
+            message_id: "m1".to_owned(),
+            reply_to_id: None,
+            sender_id: Some("ada".to_owned()),
+            sender_name: Some("Ada Lovelace".to_owned()),
+            created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            edited_at: None,
+            deleted: false,
+            body_html: "<p>Quarterly budget review</p>".to_owned(),
+            attachments_json: "[]".to_owned(),
+            reactions_json: "[]".to_owned(),
+            mentions_json: "[]".to_owned(),
+            sender_application_id: None,
+            links_json: "[]".to_owned(),
+            subject: None,
+            call_event_json: None,
+            importance: crate::models::MessageImportance::Normal,
+            shared_in_main: false,
+        };
+        let mut deleted = live.clone();
+        deleted.deleted = true;
+        deleted.body_html.clear();
+        store.upsert_messages(&[live]).unwrap();
+        store.upsert_messages(&[deleted]).unwrap();
+
+        // Standard FTS5 search still excludes deleted messages.
+        assert!(
+            store
+                .search_messages("budget", None, 10)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Opt-in deleted search finds the preserved body and highlights the match.
+        let hits = store
+            .search_deleted_messages("from:ada budget", Some("c1"), MessageScope::default(), 10)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].message_id, "m1");
+        assert!(
+            hits[0]
+                .snippet
+                .contains(&format!("{HIGHLIGHT_START}budget{HIGHLIGHT_END}"))
+        );
+
+        // Non-matching query returns nothing.
+        assert!(
+            store
+                .search_deleted_messages("roadmap", Some("c1"), MessageScope::default(), 10)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+fn deleted_snippet(plain: &str, body_terms: &[String]) -> String {
+    let trimmed = plain.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lower = trimmed.to_lowercase();
+    let Some(term) = body_terms.first() else {
+        return trimmed.chars().take(PREVIEW_CHARACTERS as usize).collect();
+    };
+    let Some(match_byte) = lower.find(term) else {
+        return trimmed.chars().take(PREVIEW_CHARACTERS as usize).collect();
+    };
+    let end_byte = (match_byte + term.len()).min(trimmed.len());
+    // Ensure UTF-8 char boundaries even if case folding changed byte length.
+    if !trimmed.is_char_boundary(match_byte) || !trimmed.is_char_boundary(end_byte) {
+        return trimmed.chars().take(PREVIEW_CHARACTERS as usize).collect();
+    }
+    let before = &trimmed[..match_byte];
+    let matched = &trimmed[match_byte..end_byte];
+    let after = &trimmed[end_byte..];
+    let prefix: String = before
+        .chars()
+        .rev()
+        .take(60)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let suffix: String = after.chars().take(100).collect();
+    format!(
+        "{}{}{}{}{}{}",
+        if prefix.len() < before.len() {
+            "..."
+        } else {
+            ""
+        },
+        prefix,
+        HIGHLIGHT_START,
+        matched,
+        HIGHLIGHT_END,
+        suffix,
+    )
 }

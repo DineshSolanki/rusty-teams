@@ -124,7 +124,10 @@ impl SearchPageView {
         SearchPageView {
             app,
             page: None,
-            filters: Filters::default(),
+            filters: Filters {
+                include_deleted: app.read(cx).show_deleted_messages,
+                ..Filters::default()
+            },
             candidates: Vec::new(),
             conversations: HashMap::new(),
             fetched_chats: HashMap::new(),
@@ -752,6 +755,13 @@ impl SearchPageView {
                 |filters| filters.hide_apps = !filters.hide_apps,
                 cx,
             ))
+            .child(self.toggle(
+                "search-include-deleted",
+                tr("settings.chats.include_deleted"),
+                self.filters.include_deleted,
+                |filters| filters.include_deleted = !filters.include_deleted,
+                cx,
+            ))
             .when(self.filters.is_active(), |bar| {
                 bar.child(
                     Button::new("search-clear")
@@ -1115,14 +1125,41 @@ fn cached_messages(
     let mut hits: Vec<SearchHit> = Vec::new();
     for sender in spellings {
         let sent = sent.clone();
-        let found = match &sender {
-            Some(sender) if query.is_empty() => store.messages_from(sender, sent, CACHED_MESSAGES),
+        let mut found = match &sender {
+            Some(sender) if query.is_empty() => {
+                store.messages_from(sender, sent.clone(), CACHED_MESSAGES)
+            }
             _ => {
                 let user_id = sender.as_deref();
-                store.best_messages_within(query, MessageScope { user_id, sent }, CACHED_MESSAGES)
+                store.best_messages_within(
+                    query,
+                    MessageScope {
+                        user_id,
+                        sent: sent.clone(),
+                    },
+                    CACHED_MESSAGES,
+                )
             }
-        };
-        let found = found.unwrap_or_default();
+        }
+        .unwrap_or_default();
+        if filters.include_deleted {
+            let deleted = store
+                .search_deleted_messages(
+                    query,
+                    None,
+                    MessageScope {
+                        user_id: sender.as_deref(),
+                        sent,
+                    },
+                    CACHED_MESSAGES,
+                )
+                .unwrap_or_default();
+            if !deleted.is_empty() {
+                found.extend(deleted);
+                found.sort_by_key(|hit| std::cmp::Reverse(hit.created_at));
+                found.truncate(CACHED_MESSAGES);
+            }
+        }
         if !hits.is_empty() && !found.is_empty() {
             hits.extend(found);
             hits.sort_by_key(|hit| std::cmp::Reverse(hit.created_at));

@@ -468,6 +468,8 @@ settings:
     read_receipts_detail: "Let people know when you've seen their messages and know when they've seen yours. Close and reopen any chat windows for the setting to take effect in those chats."
     show_deleted_messages: "Show deleted messages"
     show_deleted_messages_detail: "Keep and display the last known text of messages that were deleted after this app synced them."
+    include_deleted: "Include deleted"
+    deleted_badge: "Deleted"
   calls:
     ringtones: Ringtones
     identify_me_in_captions: "Automatically identify me in live captions and transcripts"

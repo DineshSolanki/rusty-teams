@@ -27,11 +27,18 @@ pub struct Filters {
     pub mentions_me: bool,
     pub has_attachment: bool,
     pub hide_apps: bool,
+    pub include_deleted: bool,
 }
 
 impl Filters {
     pub fn is_active(&self) -> bool {
-        *self != Self::default()
+        self.kind.is_some()
+            || self.place.is_some()
+            || self.from.is_some()
+            || self.date.is_some()
+            || self.mentions_me
+            || self.has_attachment
+            || self.hide_apps
     }
 
     pub fn server_filters(&self, today: NaiveDate) -> Vec<MessageFilter> {
